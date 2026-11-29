@@ -101,6 +101,14 @@ msgstr ""
 msgid "Overview"
 msgstr ""
 
+#: src/gunyahvm/ui/app.py
+msgid "To leave full screen, move the pointer to the top edge of the screen or swipe down from it"
+msgstr ""
+
+#: src/gunyahvm/ui/app.py
+msgid "Leave Full Screen"
+msgstr ""
+
 #: src/gunyahvm/ui/app.py src/gunyahvm/ui/settings.py
 msgid "Full Screen"
 msgstr ""

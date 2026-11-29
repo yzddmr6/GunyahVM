@@ -103,6 +103,14 @@ msgstr "设置"
 msgid "Overview"
 msgstr "概览"
 
+#: src/gunyahvm/ui/app.py
+msgid "To leave full screen, move the pointer to the top edge of the screen or swipe down from it"
+msgstr "退出全屏：把指针移到屏幕上沿，或从屏幕顶边下滑"
+
+#: src/gunyahvm/ui/app.py
+msgid "Leave Full Screen"
+msgstr "退出全屏"
+
 #: src/gunyahvm/ui/app.py src/gunyahvm/ui/settings.py
 msgid "Full Screen"
 msgstr "全屏"

@@ -74,7 +74,7 @@ def display_defaults(windows=False):
         "keyboard": True,
         "mouse": True,
         "input_mode": "tablet",
-        "fullscreen": False,
+        "fullscreen": True,
         "keyboard_grab": False,
         "output": "",
         "vnc": False,

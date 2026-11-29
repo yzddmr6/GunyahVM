@@ -57,6 +57,9 @@ def main_menu():
     )
 
 
+SIDEBAR_WIDTH = (260, 320)
+
+
 def new_button():
     return Gtk.Button(
         icon_name="list-add-symbolic", action_name="win.new-vm",
@@ -110,6 +113,13 @@ class MainWindow(Adw.ApplicationWindow):
         )
         self.monitor.start()
         self.connect("close-request", self.closed)
+        self.full = self.view_queued = False
+        for source, change in ((self, "fullscreened"), (self.content, "visible-child"), (self.split, "collapsed")):
+            source.connect("notify::" + change, self.queue_display_view)
+        pointer = Gtk.EventControllerMotion(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        pointer.connect("motion", self.on_pointer)
+        self.add_controller(pointer)
+        self.sync_display_view()
         self.refresh_host()
 
     # Layout ---------------------------------------------------------------
@@ -203,22 +213,63 @@ class MainWindow(Adw.ApplicationWindow):
         back = Gtk.Button(icon_name="go-previous-symbolic", tooltip_text=_("Overview"))
         back.connect("clicked", lambda *_: self.content.set_visible_child_name("vm"))
         self.content_header.pack_start(back)
-        fullscreen = Gtk.Button(icon_name="view-fullscreen-symbolic", tooltip_text=_("Full Screen"))
-        fullscreen.connect("clicked", lambda *_: self.unfullscreen() if self.is_fullscreen() else self.fullscreen())
-        self.content_header.pack_end(fullscreen)
-        view.add_top_bar(self.content_header)
-        for banner in self.banners(host_problems=False):
-            view.add_top_bar(banner)
+        self.fullscreen_button = Gtk.Button()
+        self.fullscreen_button.connect(
+            "clicked", lambda *_: self.unfullscreen() if self.is_fullscreen() else self.fullscreen())
+        self.content_header.pack_end(self.fullscreen_button)
+        self.content_bars = (self.content_header, *self.banners(host_problems=False))
+        for bar in self.content_bars:
+            view.add_top_bar(bar)
         view.set_content(self.content)
+        self.content_view = view
 
         self.content_page = Adw.NavigationPage(title="GunyahVM", child=view, tag="content")
         self.split = Adw.NavigationSplitView(
             sidebar=Adw.NavigationPage(title="GunyahVM", child=side, tag="sidebar"),
             content=self.content_page,
-            min_sidebar_width=260, max_sidebar_width=320,
+            min_sidebar_width=SIDEBAR_WIDTH[0], max_sidebar_width=SIDEBAR_WIDTH[1],
         )
         self.split.connect("notify::show-content", self.on_show_content)
         return self.split
+
+    def queue_display_view(self, *_args):
+        """Look once the changes of this turn of the main loop are in: a start shows the VM page for a moment."""
+        if not self.view_queued:
+            self.view_queued = True
+            GLib.idle_add(self.sync_display_view, priority=GLib.PRIORITY_DEFAULT)
+
+    def sync_display_view(self):
+        """An open display has the window to itself; in full screen it has the screen."""
+        self.view_queued = False
+        shown = (self.content.get_visible_child_name() or "").startswith("display-")
+        if self.is_fullscreen() and not shown:
+            self.unfullscreen()  # the VM shut down, or the user went back: bring the header bar back
+        full = self.is_fullscreen() and shown
+        if full and not self.full:
+            self.toasts.add_toast(Adw.Toast(timeout=3, title=_(
+                "To leave full screen, move the pointer to the top edge of the screen or swipe down from it")))
+        self.full = full
+        self.fullscreen_button.set_visible(shown)
+        self.fullscreen_button.set_icon_name("view-restore-symbolic" if full else "view-fullscreen-symbolic")
+        self.fullscreen_button.set_tooltip_text(_("Leave Full Screen") if full else _("Full Screen"))
+        # In full screen the header bar lies over the display, so a guest that follows its window keeps
+        # its resolution while the bar is shown. The bars come and go at once: one sliding back into
+        # place when full screen ends would resize such a guest on every frame.
+        self.content_view.set_extend_content_to_top_edge(full)
+        self.content_view.set_top_bar_style(Adw.ToolbarStyle.RAISED if full else Adw.ToolbarStyle.FLAT)
+        for bar in self.content_bars:
+            bar.set_visible(not full)
+        # The sidebar gives up its width. Collapsing the split view instead would move the display
+        # to another parent and rebuild it; a view that is already collapsed shows one page anyway.
+        alone = shown and not self.split.get_collapsed()
+        self.split.get_sidebar().set_visible(not alone)
+        self.split.set_min_sidebar_width(0 if alone else SIDEBAR_WIDTH[0])
+        self.split.set_max_sidebar_width(0 if alone else SIDEBAR_WIDTH[1])
+
+    def on_pointer(self, _controller, _x, y):
+        """In full screen, show the header bar while the pointer is at the top edge or on the bar."""
+        if self.full and not self.vm_menu.get_active():  # the open menu reaches below the bar
+            self.content_header.set_visible(y < max(1, self.content_view.get_top_bar_height()))
 
     def setup_actions(self):
         for name, callback in (
