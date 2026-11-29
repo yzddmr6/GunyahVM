@@ -2,6 +2,10 @@
 <!-- Copyright (C) 2026 yzddMr6 -->
 # Changelog
 
+## 1.7.1 — Fix: the macOS screen stops updating with several apps open
+
+- **macOS screen stops updating**: with several apps open, the macOS screen could stop updating a few minutes after start while macOS itself kept running. The guest's display driver freed the place of a finished GPU command only when the app that sent it called again, and macOS's window server used up every place while its next command waited for one. A command that finds no free place now collects the finished ones first. An existing macOS VM picks up the new driver the next time it starts.
+
 ## 1.7.0 — One VMM for every guest; fixes: keys stuck after the VM window loses focus, the display after a forced stop
 
 - **One VMM for every guest**: macOS, and Windows with GPU acceleration, ran on a second VMM with its own renderer. Every guest now runs on the same crosvm and the same virglrenderer, so a display or input fix reaches Linux, Windows and macOS at once, and the package is about 4 MB smaller. Existing virtual machines need no change: their devices stay at the same addresses.
