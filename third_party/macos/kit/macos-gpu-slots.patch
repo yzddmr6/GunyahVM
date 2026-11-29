@@ -1,0 +1,156 @@
+Reap completed client submissions when a command needs a free DMA slot.
+Keep ticket-based completion and slot ownership; remove once upstream collects before waiting for slots.
+
+--- /dev/null
++++ b/patches/droidvm-display/0005-reap-completed-submissions-when-full.patch
+@@ -0,0 +1,150 @@
++--- a/DroidVMVirtioGpu.h
+++++ b/DroidVMVirtioGpu.h
++@@ -23,6 +23,8 @@
++ // Snapshot before checking a predicate, then sleep only if no completion occurred in between.
++ uint64_t completionEpoch();
++ void waitCompletion(uint64_t epoch, uint64_t timeoutUs);
+++// The slot waiter calls this hook without the transport lock, before sleeping for a free slot.
+++void setSlotReclaimer(void (*reclaim)());
++ IOReturn cursor(uint32_t resource, int32_t x, int32_t y, uint32_t hotX, uint32_t hotY, bool image);
++ IOReturn command(const void *, uint32_t, const void *, uint32_t, void *, uint32_t, uint32_t * = nullptr);
++ IOReturn post(const void *, uint32_t, const void *, uint32_t, uint32_t capacity, bool globalFence, uint32_t *ticket);
++--- a/DroidVMVirtioGpu.cpp
+++++ b/DroidVMVirtioGpu.cpp
++@@ -92,6 +92,7 @@
++ IOWorkLoop *interruptLoop;
++ IOInterruptEventSource *interruptSource;
++ uint64_t completion;
+++void (*slotReclaimer)();
++ bool attempted;
++ uint32_t rd(unsigned offset) {
++     uint32_t v; __asm__ volatile("ldr %w0, [%1]" : "=r"(v) : "r"(registers + offset) : "memory"); return v;
++@@ -169,6 +170,17 @@
++     }
++     if (any) completed();
++ }
+++// Snapshot under the transport lock; release it before printing. The caller rechecks slots if it continues.
+++void logSlotWait(bool timeout) {
+++    uint32_t counts[2][4] = {};
+++    for (uint32_t i = 0; i < Slots; ++i) ++counts[i >= Large][slots[i].state];
+++    const uint32_t inFlight = droidvm_virtio_gpu_in_flight;
+++    IOLockUnlock(lock);
+++    IOLog("virtio-gpu: %s; small(F/P/D/A)=%u/%u/%u/%u large(F/P/D/A)=%u/%u/%u/%u in_flight=%u\n",
+++          timeout ? "no command returned in 60 s and no free slot" : "slot-wait 5 s",
+++          counts[0][Free], counts[0][Posted], counts[0][Done], counts[0][Abandoned],
+++          counts[1][Free], counts[1][Posted], counts[1][Done], counts[1][Abandoned], inFlight);
+++}
++ // One DMA buffer is in flight; only an unsent MOVE may be replaced by a newer position.
++ void sendCursor(const CursorCommand &command) {
++     barrier();
++@@ -299,6 +311,9 @@
++     return true;
++ }
++ bool ready() { return droidvm_virtio_gpu_state == 2; }
+++void setSlotReclaimer(void (*reclaim)()) {
+++    IOLockLock(lock); slotReclaimer = reclaim; IOLockUnlock(lock);
+++}
++ uint64_t features() { return negotiated; }
++ IOReturn cursor(uint32_t resource, int32_t x, int32_t y, uint32_t hotX, uint32_t hotY, bool image) {
++     if (!ready()) return kIOReturnNotReady;
++@@ -344,6 +359,8 @@
++     IOLockLock(lock);
++     uint32_t s = Slots;
++     bool longWait = false;
+++    bool reclaimed = false;
+++    uint64_t reclaimCommands = 0;
++     while (s == Slots) {
++         if (!ready()) { IOLockUnlock(lock); return kIOReturnNotResponding; }
++         reap();
++@@ -351,17 +368,37 @@
++         if (!huge || hugeOwner == Slots)
++             for (uint32_t i = large ? Large : 0; i < Slots && s == Slots; ++i) if (slots[i].state == Free) s = i;
++         if (s != Slots) break;
+++        // A response can arrive after the client's initial reap, while it is waiting here for a slot.
+++        // Retry for a new command response across the unlocked hook, including one reaped above.
+++        // Unrelated cursor/configuration wakeups must not make a hook that freed nothing spin.
+++        if (slotReclaimer && (!reclaimed || reclaimCommands != droidvm_virtio_gpu_commands)) {
+++            auto reclaim = slotReclaimer;
+++            reclaimCommands = droidvm_virtio_gpu_commands; reclaimed = true;
+++            IOLockUnlock(lock);
+++            reclaim();
+++            IOLockLock(lock);
+++            continue;
+++        }
++         // Every slot in flight is the GPU's backlog: wait while the device keeps returning commands. Refusing after 5 s turned a
++         // heavy frame (GFXBench's Start all) into a submission error, which Turnip takes for a lost device: every later command
++         // buffer and buffer of the app was refused. Only a device that returned nothing for 60 s is given up on.
++         const uint64_t now = nowUs();
++-        if (!longWait && now - begin >= 5000000) { longWait = true; droidvm_virtio_gpu_slot_waits_long = droidvm_virtio_gpu_slot_waits_long + 1; }
+++        if (!longWait && now - begin >= 5000000) {
+++            longWait = true; droidvm_virtio_gpu_slot_waits_long = droidvm_virtio_gpu_slot_waits_long + 1;
+++            logSlotWait(false);
+++            IOLockLock(lock);
+++            reclaimed = false;
+++            continue;
+++        }
++         if (now - (lastReturnUs > begin ? lastReturnUs : begin) >= 60000000) {
++             droidvm_virtio_gpu_timeouts = droidvm_virtio_gpu_timeouts + 1;
++-            IOLockUnlock(lock); IOLog("virtio-gpu: no command returned in 60 s and no free slot\n"); return kIOReturnNoResources;
+++            logSlotWait(true); return kIOReturnNoResources;
++         }
++         const uint64_t returned = lastReturnUs > begin ? lastReturnUs : begin;
++-        IOLockSleepDeadline(lock, &completion, deadlineUs(60000000 - (now - returned)), THREAD_UNINT);
+++        uint64_t remaining = 60000000 - (now - returned);
+++        if (!longWait && 5000000 - (now - begin) < remaining) remaining = 5000000 - (now - begin);
+++        reclaimed = false;
+++        IOLockSleepDeadline(lock, &completion, deadlineUs(remaining), THREAD_UNINT);
++     }
++     const uint64_t waited = nowUs() - begin;
++     if (waited > droidvm_virtio_gpu_slot_wait_max_us) droidvm_virtio_gpu_slot_wait_max_us = waited;
++--- a/DroidVMVirtioGpu3D.cpp
+++++ b/DroidVMVirtioGpu3D.cpp
++@@ -248,6 +248,7 @@
++ bool gCapsetsQueried;
++ void count(unsigned index) { droidvm_virtgpu_stats[index] = droidvm_virtgpu_stats[index] + 1; }
++ uint64_t nowUsLocal() { uint64_t ns; absolutetime_to_nanoseconds(mach_absolute_time(), &ns); return ns / 1000; }
+++void reclaimCompleted();
++ Client *client(void *connection, bool create) {
++     if (!gClientsLock) {   // the first call comes from a user client, long after IOKit is up
++         IOLock *made = IOLockAlloc();
++@@ -275,6 +276,7 @@
++                 DroidVMClientMemory &memory = droidvm_virtgpu_client_memory[empty];
++                 memcpy(memory.name, found->name, sizeof memory.name); memory.pageBytes = memory.userBytes = 0;
++                 memset(memory.sizes, 0, sizeof memory.sizes);
+++                setSlotReclaimer(reclaimCompleted);
++             }
++         }
++     }
++@@ -297,13 +299,28 @@
++             const uint64_t us = nowUsLocal() - done.postedUs, ms = us / 1000;
++             unsigned bucket = 0;
++             while (bucket < 9 && ms >= (uint64_t(1) << bucket)) ++bucket;
++-            droidvm_virtgpu_rs_fence_hist[bucket] = droidvm_virtgpu_rs_fence_hist[bucket] + 1;
++-            droidvm_virtgpu_rs_fences[0] = droidvm_virtgpu_rs_fences[0] + 1;
++-            droidvm_virtgpu_rs_fences[1] = droidvm_virtgpu_rs_fences[1] + us;
++-            if (us > droidvm_virtgpu_rs_fences[2]) droidvm_virtgpu_rs_fences[2] = us;
+++            // Different clients have different fence locks; these statistics are shared by all of them.
+++            __atomic_add_fetch(&droidvm_virtgpu_rs_fence_hist[bucket], uint64_t(1), __ATOMIC_RELAXED);
+++            __atomic_add_fetch(&droidvm_virtgpu_rs_fences[0], uint64_t(1), __ATOMIC_RELAXED);
+++            __atomic_add_fetch(&droidvm_virtgpu_rs_fences[1], us, __ATOMIC_RELAXED);
+++            uint64_t peak = __atomic_load_n(&droidvm_virtgpu_rs_fences[2], __ATOMIC_RELAXED);
+++            while (us > peak && !__atomic_compare_exchange_n(&droidvm_virtgpu_rs_fences[2], &peak, us, true,
+++                                                            __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
++         }
++         c->pending[i] = c->pending[--c->pendingCount];
++     }
+++}
+++// A slot waiter may hold its client lock, or getCaps may already hold gClientsLock.
+++// Never wait for either client lock. The table lock keeps clients alive while poll takes the transport lock.
+++void reclaimCompleted() {
+++    if (!IOLockTryLock(gClientsLock)) return;
+++    for (uint32_t i = 0; i < MaxClients; ++i) {
+++        Client *c = gClients[i];
+++        if (!c || !IOLockTryLock(c->fenceLock)) continue;
+++        reapFences(c);
+++        IOLockUnlock(c->fenceLock);
+++    }
+++    IOLockUnlock(gClientsLock);
++ }
++ // reapFences, then releases the closed resources no submission in flight was made before. With the client's lock held.
++ void reapPending(Client *c) {

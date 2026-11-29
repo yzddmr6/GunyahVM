@@ -1,7 +1,7 @@
 {
   "_license": "SPDX-License-Identifier: GPL-2.0-only",
   "component": {
-    "version": "1.6.0-2",
+    "version": "1.7.1",
     "features": [
       "create-from-apple"
     ],
@@ -11,7 +11,7 @@
     }
   },
   "kit": {
-    "version": "1.6.0-2",
+    "version": "1.7.1",
     "profile": {
       "macos": "27.2",
       "userspace": "26B8125 (UniversalMac_27.2_26B8125_Restore.ipsw)",
@@ -27,6 +27,10 @@
         {
           "file": "third_party/macos/kit/macos-droidvm-gunyahvm.patch",
           "sha256": "1e4ce79d3b423e550b6ff945b8fe488a5e341126593e9ea16ab1c9801d54cd74"
+        },
+        {
+          "file": "third_party/macos/kit/macos-gpu-slots.patch",
+          "sha256": "2a08d3e1260b9ac9b9883b9ece5d9fd77117cf8a6c0cb31a5be72eb63b5ddac9"
         }
       ],
       "xnu_patches": [
@@ -123,10 +127,10 @@
       }
     },
     "input": {
-      "filename": "gunyahvm-macos-kit-1.6.0.tar.zst",
-      "size": 21008112,
-      "sha256": "8aa287e861beda250b40946144237c39982a58335b508b90c7ec731cc70d6e7f",
-      "url": "https://github.com/yzddmr6/GunyahVM/releases/download/v1.6.0/gunyahvm-macos-kit-1.6.0.tar.zst"
+      "filename": "gunyahvm-macos-kit-1.7.1.tar.zst",
+      "size": 21008634,
+      "sha256": "7fa06421eff7d50a08439493c8f3057a460a62cf7faeb0f62ae1f7a004fe4493",
+      "url": "https://github.com/yzddmr6/GunyahVM/releases/download/v1.7.1/gunyahvm-macos-kit-1.7.1.tar.zst"
     },
     "prebuilt": {
       "kernel.macho": "kernel",
@@ -199,7 +203,7 @@
           "_k27_amfi_page_shift"
         ]
       ],
-      "sha256": "f704a9b0f226318759bffd5ea207178e40e8a3995af5656757f4f847097bb880"
+      "sha256": "15aaee19b437423fdd5039507b7c2252bf9c1aed3537ff4c03312278df65a6fb"
     },
     "boot": {
       "boot_mib": 384,
@@ -289,8 +293,8 @@
       "kexts/DroidVMAPFSVisibility/01-NativeKextGlue.o": "368289af127208f4c2cb54ca535f46d21deb2824c7773702c56dd05953634b4c",
       "kexts/DroidVMDisplay.json": "d6c8bacd6fb73463f234b47caaccbbeea37ded09cf747bc3a7abf1d22d8b2f49",
       "kexts/DroidVMDisplay/00-DroidVMDisplay.o": "12af6e3d6236e7b1541857bb70ca7620765aeee54bc7553025123e8b1f9a51da",
-      "kexts/DroidVMDisplay/01-DroidVMVirtioGpu.o": "030cedadce9257b79b6e2358b0523dc8e86597f7c244a2578c2af5be643e675d",
-      "kexts/DroidVMDisplay/02-DroidVMVirtioGpu3D.o": "e5b746e098d05bbadee74c9a82f0fe8b4622aa375f761219a50c703ee35dc40c",
+      "kexts/DroidVMDisplay/01-DroidVMVirtioGpu.o": "3ba19c48aa5c642d290f13a13dd1fc0852304ac2eb064d3c6e270959d5305fa3",
+      "kexts/DroidVMDisplay/02-DroidVMVirtioGpu3D.o": "010e063bbc2c49b6ebc1f4763e16b29ced09d670f499eb51cbff7467f893c0e7",
       "kexts/DroidVMDisplay/03-NativeKextGlue.o": "368289af127208f4c2cb54ca535f46d21deb2824c7773702c56dd05953634b4c",
       "kexts/DroidVMGicMsi.json": "de6ad11365a759504b37e08c1ede938ee06e2e9495eec9de9c9486acc02cd007",
       "kexts/DroidVMGicMsi/00-DroidVMGicMsi.o": "94be9f68b03b9968e75f7200e7e117e85d66d335a0ea60072763a585c0e42705",
@@ -330,8 +334,8 @@
       "kexts/DroidVMAPFSVisibility/00-DroidVMAPFSVisibility.o": "f29c9600a185e6381ffd66c7bcc8a482cab2d41dddc51818ec943dc5935aa300",
       "kexts/DroidVMAPFSVisibility/01-NativeKextGlue.o": "368289af127208f4c2cb54ca535f46d21deb2824c7773702c56dd05953634b4c",
       "kexts/DroidVMDisplay/00-DroidVMDisplay.o": "12af6e3d6236e7b1541857bb70ca7620765aeee54bc7553025123e8b1f9a51da",
-      "kexts/DroidVMDisplay/01-DroidVMVirtioGpu.o": "030cedadce9257b79b6e2358b0523dc8e86597f7c244a2578c2af5be643e675d",
-      "kexts/DroidVMDisplay/02-DroidVMVirtioGpu3D.o": "e5b746e098d05bbadee74c9a82f0fe8b4622aa375f761219a50c703ee35dc40c",
+      "kexts/DroidVMDisplay/01-DroidVMVirtioGpu.o": "3ba19c48aa5c642d290f13a13dd1fc0852304ac2eb064d3c6e270959d5305fa3",
+      "kexts/DroidVMDisplay/02-DroidVMVirtioGpu3D.o": "010e063bbc2c49b6ebc1f4763e16b29ced09d670f499eb51cbff7467f893c0e7",
       "kexts/DroidVMDisplay/03-NativeKextGlue.o": "368289af127208f4c2cb54ca535f46d21deb2824c7773702c56dd05953634b4c",
       "kexts/DroidVMGicMsi/00-DroidVMGicMsi.o": "94be9f68b03b9968e75f7200e7e117e85d66d335a0ea60072763a585c0e42705",
       "kexts/DroidVMGicMsi/01-NativeKextGlue.o": "368289af127208f4c2cb54ca535f46d21deb2824c7773702c56dd05953634b4c",
