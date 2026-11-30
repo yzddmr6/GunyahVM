@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 yzddMr6 -->
 # Changelog
 
-## Unreleased
+## 1.8.0 — The display has the window to itself
 
 - **The display has the window to itself**: an open display shared the window with the list of virtual machines, and in full screen the header bar and the list stayed on the screen. An open display now takes the whole window, and the back button returns to the list. In full screen only the display remains: move the pointer to the top edge of the screen to bring the header bar back, or swipe down from the top edge of the touchscreen to leave full screen; full screen also ends when the virtual machine shuts down. New virtual machines open in full screen; **Full Screen** in a VM's settings changes that. Windows and macOS still scale their picture to the screen instead of changing resolution.
 
