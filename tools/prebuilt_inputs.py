@@ -33,23 +33,32 @@ def fetch(item, cache, offline=False):
         if sha(target) != item["sha256"]:
             raise ValueError("Cached input checksum mismatch: " + filename)
         return target
-    if offline:
+    bundle = item.get("bundle")
+    if offline and not bundle:
         raise ValueError("Missing offline input: " + filename)
     url = item.get("asset_url") or item.get("url")
-    if not url:
+    if not (url or bundle):
         raise ValueError("Unpublished input must be provided in the local cache: " + filename)
-    request = urllib.request.Request(
-        url,
-        headers={"Accept": "application/octet-stream", "User-Agent": "gunyahvm-build"},
-    )
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
             dir=cache, prefix=filename + ".", delete=False
         ) as out:
             temporary = Path(out.name)
-            with urllib.request.urlopen(request, timeout=90) as response:
-                shutil.copyfileobj(response, out)
+            if bundle:
+                archive = fetch(bundle, cache, offline)
+                member = safe_name(bundle["member"])
+                subprocess.run(
+                    ["tar", "--zstd", "-xOf", archive, "--", str(member)],
+                    stdout=out, check=True,
+                )
+            else:
+                request = urllib.request.Request(
+                    url,
+                    headers={"Accept": "application/octet-stream", "User-Agent": "gunyahvm-build"},
+                )
+                with urllib.request.urlopen(request, timeout=90) as response:
+                    shutil.copyfileobj(response, out)
         if sha(temporary) != item["sha256"]:
             raise ValueError("Downloaded input checksum mismatch: " + filename)
         temporary.replace(target)

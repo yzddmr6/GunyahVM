@@ -80,6 +80,15 @@ def test_uses_debian_version_order(new, current, expected):
     assert bool(updates.newer_release(release(new), current)) is expected
 
 
+@pytest.mark.parametrize("version,expected", [("v1.0.10", True), ("v1.0.9", False), ("v1.1.0~rc1", False)])
+def test_release_order_without_dpkg(monkeypatch, version, expected):
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("dpkg")
+
+    monkeypatch.setattr(updates.subprocess, "run", missing)
+    assert bool(updates.newer_release(release(version), "1.0.9")) is expected
+
+
 def test_one_fixed_anonymous_request_with_five_second_timeout(monkeypatch):
     calls = []
 

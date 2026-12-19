@@ -3,6 +3,7 @@
 """Install the hash-locked graphics payload; never consume a build directory."""
 
 import gzip
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -19,7 +20,7 @@ LOCK = REPO / "tools/runtime.lock.json"
 
 
 def write_archive(path, files):
-    """Portable deterministic guest archive, independent of tar implementation."""
+    """Write a deterministic guest tar stream with the host's gzip implementation."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with (
         path.open("wb") as raw,
@@ -30,6 +31,16 @@ def write_archive(path, files):
                 item = tarfile.TarInfo(name)
                 item.size, item.mode, item.mtime = len(data), mode, 0
                 out.addfile(item, io.BytesIO(data))
+
+
+def matches_output(path, digest, tar_digest=None):
+    if sha(path) == digest:
+        return True
+    if tar_digest is None:
+        return False
+    # zlib and zlib-ng can produce different deflate streams for the same tar.
+    with gzip.open(path, "rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest() == tar_digest
 
 
 KIT = "usr/lib/gunyahvm/macos/kit/"
@@ -160,8 +171,9 @@ def prepare(cache, destination, offline=True):
         }
         if set(lock["outputs"]) != expected_paths:
             raise ValueError("Runtime output inventory differs from its manifest")
+        tar_digests = lock.get("output_tar_sha256", {})
         for relative, expected in lock["outputs"].items():
-            if sha(destination / relative) != expected:
+            if not matches_output(destination / relative, expected, tar_digests.get(relative)):
                 raise ValueError("Runtime output checksum mismatch: " + relative)
         macos = json.loads((REPO / "tools/macos.lock.json").read_text())
         unpack_kit(fetch(macos["kit"]["input"], cache, offline), destination, macos["kit"])

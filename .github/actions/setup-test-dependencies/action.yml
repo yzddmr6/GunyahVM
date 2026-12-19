@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 yzddMr6
+name: Set up GunyahVM test dependencies
+description: Install test dependencies and build liblzfse for the test runner
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y fdisk dosfstools mtools zstd
+    - shell: bash
+      run: |
+        python3 -m pip install pytest==9.2.0 cryptography==50.0.2
+        work=$(mktemp -d "$RUNNER_TEMP/gunyahvm-lzfse.XXXXXX")
+        curl --fail --silent --show-error --location --retry 3 \
+          https://codeload.github.com/lzfse/lzfse/tar.gz/refs/tags/lzfse-1.0 \
+          --output "$work/lzfse.tar.gz"
+        printf '%s  %s\n' cf85f373f09e9177c0b21dbfbb427efaedc02d035d2aade65eb58a3cbf9ad267 \
+          "$work/lzfse.tar.gz" | sha256sum --check
+        mkdir "$work/source"
+        tar -xzf "$work/lzfse.tar.gz" --strip-components=1 -C "$work/source"
+        cmake -S "$work/source" -B "$work/build" -DBUILD_SHARED_LIBS=ON \
+          -DLZFSE_DISABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+        cmake --build "$work/build" --target lzfse --parallel 2
+        ln -s liblzfse.so "$work/build/liblzfse.so.1"
+        printf 'LD_LIBRARY_PATH=%s%s\n' "$work/build" "${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"

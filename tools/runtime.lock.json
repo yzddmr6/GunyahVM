@@ -805,6 +805,10 @@
       }
     }
   },
+  "output_tar_sha256": {
+    "usr/share/gunyahvm/guest/mesa.tar.gz": "7d54b9d88f166573e2c77ae425f04d48e9586af0c8c50980b6c163d2b157d4a1",
+    "usr/share/gunyahvm/guest/modules.tar.gz": "a7ede5fd3114e080f6cd2678456bba24da3a664538ad800d1538ab64451b0a10"
+  },
   "outputs": {
     "usr/lib/gunyahvm/crosvm/crosvm": "ae27dce542738adf142d0fa75fb1719678b8f2d313ea799c61f4658d059c34e2",
     "usr/lib/gunyahvm/renderer/libvirglrenderer.so.1": "f1661b1882f40929dd39cdad3542e7ed3c1ce46c33456a6c9dac454d5f8ca1f9",

@@ -10,6 +10,7 @@ import sys
 
 import pytest
 from gunyahvm import DEB_VERSION
+from runtime_inputs import matches_output
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -44,7 +45,9 @@ def test_crosvm_and_windows_assets_survive_roundtrip(package, verified_inputs):
     _, restored, _ = package
     runtime_lock = json.loads((REPO / "tools/runtime.lock.json").read_text())
     for relative, digest in runtime_lock["outputs"].items():
-        assert hashlib.sha256((restored / relative).read_bytes()).hexdigest() == digest
+        assert matches_output(
+            restored / relative, digest, runtime_lock["output_tar_sha256"].get(relative)
+        )
     for part, target in [
         ("windows", "usr/share/gunyahvm/windows"),
         ("licenses", "usr/share/doc/gunyahvm/licenses"),

@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import time
 import urllib.request
@@ -77,12 +78,19 @@ def newer_release(release, current):
     version = version.removeprefix("v")
     if not version or not version[0].isdigit() or not url.startswith(RELEASE_PREFIX):
         return None
-    result = subprocess.run(
-        ["dpkg", "--compare-versions", version, "gt", current],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        timeout=2, check=False,
-    )
-    return {"version": version, "url": url} if result.returncode == 0 else None
+    try:
+        result = subprocess.run(
+            ["dpkg", "--compare-versions", version, "gt", current],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=2, check=False,
+        )
+        newer = result.returncode == 0
+    except FileNotFoundError:
+        # Release tags use the same three numeric fields as __version__.
+        if not all(re.fullmatch(r"[0-9]+.[0-9]+.[0-9]+", value) for value in (version, current)):
+            return None
+        newer = tuple(map(int, version.split("."))) > tuple(map(int, current.split(".")))
+    return {"version": version, "url": url} if newer else None
 
 
 def check(current=__version__):

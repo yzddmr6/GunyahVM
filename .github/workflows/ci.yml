@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python3 -m pip install pytest==9.2.0
+      - uses: ./.github/actions/setup-test-dependencies
       - run: python3 -m pytest -q tools/tests
   package:
     runs-on: ubuntu-24.04
@@ -29,13 +29,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python3 -m pip install pytest==9.2.0
-      # The v1.0.0 input attachment must be published before this job can fetch it.
-      - run: sudo apt-get update && sudo apt-get install -y fdisk dosfstools mtools
+      - uses: ./.github/actions/setup-test-dependencies
       - run: python3 tools/fetch-prebuilt-inputs.py --cache inputs/prebuilt
       - run: python3 -m pytest -q tools/tests --input-cache inputs/prebuilt
       - run: python3 tools/build-virtualization-debs.py --input-cache inputs/prebuilt --offline --output dist
-      - run: dpkg-deb --info dist/gunyahvm_1.3.0-1_arm64.deb && dpkg-deb --contents dist/gunyahvm_1.3.0-1_arm64.deb
+      - run: dpkg-deb --info dist/gunyahvm_*_arm64.deb && dpkg-deb --contents dist/gunyahvm_*_arm64.deb
       - uses: actions/upload-artifact@v4
         with:
           name: gunyahvm-arm64-deb

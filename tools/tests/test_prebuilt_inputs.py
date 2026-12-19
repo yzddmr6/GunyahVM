@@ -72,6 +72,28 @@ def make_archive(tmp_path, names, kind=tarfile.REGTYPE):
     return compressed, spec
 
 
+def test_fetch_member_from_locked_bundle(tmp_path):
+    member = "inputs/prebuilt/drivers.zip"
+    archive, bundle = make_archive(tmp_path, [member])
+    item = {
+        "filename": "drivers.zip",
+        "sha256": digest(b"payload"),
+        "bundle": {"filename": archive.name, "url": archive.as_uri(),
+                   "sha256": bundle["sha256"], "member": member},
+    }
+    cache = tmp_path / "cache"
+    result = fetch(item, cache)
+    assert result.read_bytes() == b"payload"
+    result.unlink()
+    archive.unlink()
+    assert fetch(item, cache, offline=True).read_bytes() == b"payload"
+    result.unlink()
+    item["sha256"] = digest(b"different driver")
+    with pytest.raises(ValueError, match="Downloaded input checksum mismatch"):
+        fetch(item, cache, offline=True)
+    assert not result.exists()
+
+
 def test_release_exact_inventory(tmp_path):
     archive, spec = make_archive(tmp_path, ["crosvm"])
     unpack_release(archive, tmp_path / "out", spec)

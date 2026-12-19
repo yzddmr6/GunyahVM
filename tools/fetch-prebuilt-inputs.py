@@ -21,8 +21,8 @@ def main():
     openssh, gpu = windows["openssh"], windows["gpu_driver"]
     rebuilt = [windows[key] for key in GPU_REBUILDS]
     macos_lock = json.loads((REPO / "tools/macos.lock.json").read_text())
-    macos, kit = macos_lock["input"], macos_lock["kit"]["input"]
-    for item in (own, drivers, runtime, openssh, gpu, *rebuilt, macos, kit):
+    kit = macos_lock["kit"]["input"]
+    for item in (own, drivers, runtime, openssh, gpu, *rebuilt, kit):
         print(fetch(item, args.cache, args.offline))
 
 
