@@ -85,6 +85,12 @@
     "asset_url": "https://api.github.com/repos/Droid-VM/gunyah-guest-drivers-windows/releases/assets/558946077",
     "sha256": "207d566ca39894eee7a811a1ff92e6e8826260a810e337c3bb88b1bec908d716",
     "filename": "gunyah-arm64-drivers.zip",
+    "bundle": {
+      "filename": "gunyahvm-1.1.0-inputs.tar.zst",
+      "url": "https://github.com/yzddmr6/GunyahVM/releases/download/v1.1.0/gunyahvm-1.1.0-inputs.tar.zst",
+      "sha256": "b0365cb9be2937006b4aa9c6a423a11f7e1aaddeadad0de549427816ec9b9063",
+      "member": "inputs/prebuilt/gunyah-arm64-drivers.zip"
+    },
     "source_url": "https://github.com/Droid-VM/gunyah-guest-drivers-windows",
     "source_commit": "9922545ee7c65927e720c3c12b39cd8ae144e90b"
   },

@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 yzddMr6 -->
 # 构建 GunyahVM
 
-本文说明如何用固定输入组装 Debian 软件包、检查源码，以及准备分发所需的对应源码。
+本文说明如何用固定输入组装 Debian 和 Fedora 软件包、检查源码，以及准备分发所需的对应源码。
 
 ## 组装发布软件包
 
@@ -25,6 +25,31 @@ sudo apt install ./dist/<版本>/gunyahvm_*_arm64.deb ./dist/<版本>/gir1.2-cas
 应用内显示还需要 wlroots 0.20。`tools/build-casilda.py` 在装有所声明构建依赖的 ARM64 构建系统上，从锁定源码重建 Casilda。
 
 可用 `dpkg-deb --info PACKAGE.deb` 和 `dpkg-deb --contents PACKAGE.deb` 查看软件包，无需安装。[运行组件接口](runtime-components.zh-CN.md)定义运行组件清单和可选的 `--runtime-root ROOT` 暂存布局。
+
+## 在容器内构建 Fedora RPM
+
+使用 Fedora 44 aarch64 构建环境。[Fedora ARM64 RPMs 工作流](../.github/workflows/rpm.yml)会在相关改动提交到 `main` 的 Pull Request、推送到 `main` 或推送 `v*` 标签时自动运行，也可手动触发。成功后可从该次 Actions 运行的 `gunyahvm-fedora44-aarch64-rpm` 产物下载 RPM 和 `SHA256SUMS`。也可以在原生 ARM64 宿主上用 Podman，从检出目录运行以下命令。
+
+```sh
+mkdir -p dist
+podman build -t gunyahvm-rpm -f packaging/rpm/Containerfile .
+podman run --rm --userns=keep-id --security-opt label=disable \
+  -v "$PWD:/src:ro" -v "$PWD/dist:/work" gunyahvm-rpm \
+  --input-cache /work/inputs --output /work/rpm
+```
+
+构建依赖安装在容器镜像内。源码目录以只读方式挂载，缓存、临时构建文件和成品 RPM 都写入 `dist/`。标签选项仅对该容器生效，挂载目录保留各自的 SELinux 标签。若 `dist/inputs/` 已含全部锁定归档，可加 `--offline`。`--casilda-only` 单独构建打过补丁的 Casilda 软件包。
+
+应用 RPM 复用锁定的运行时，并用 Fedora 的 JPEG 库重新编译私有 LibVNCServer。构建器可从缓存直接读取锁定的 LibVNCServer 源码归档，也可以从锁定的源码输入包中提取。Windows 签名驱动会从 GunyahVM v1.1.0 发布的输入包自动提取，同时校验输入包和驱动 ZIP 的 SHA256。
+
+工作流在干净容器中检查依赖解析、Casilda 自省、运行时链接和安装、重装、卸载。在受支持的 Fedora ARM64 设备上，一起安装两份运行时 RPM，再执行系统检查。
+
+```sh
+sudo dnf install ./dist/rpm/gunyahvm-[0-9]*.aarch64.rpm ./dist/rpm/casilda-[0-9]*.aarch64.rpm
+gunyahvm check
+```
+
+分发时附上两个运行时 RPM、`SHA256SUMS` 中对应的条目、Casilda 源码 RPM 和同版本的 GunyahVM 对应源码归档。GPU、Gunyah 和桌面会话授权仍需在受支持的设备上验证。
 
 ## 源码输入与重建
 

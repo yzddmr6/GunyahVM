@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 yzddMr6 -->
 # Building GunyahVM
 
-This guide explains how to assemble the Debian packages from pinned inputs, check the source tree and prepare corresponding source for distribution.
+This guide explains how to assemble Debian and Fedora packages from pinned inputs, check the source tree and prepare corresponding source for distribution.
 
 ## Assemble the release packages
 
@@ -25,6 +25,31 @@ sudo apt install ./dist/<version>/gunyahvm_*_arm64.deb ./dist/<version>/gir1.2-c
 The embedded viewer also needs wlroots 0.20. `tools/build-casilda.py` rebuilds Casilda from its locked sources on an ARM64 build system with the declared build dependencies installed.
 
 Use `dpkg-deb --info PACKAGE.deb` and `dpkg-deb --contents PACKAGE.deb` to inspect a package without installing it. The [runtime component interface](runtime-components.md) defines the runtime manifest and the optional `--runtime-root ROOT` staging layout.
+
+## Build Fedora RPMs in a container
+
+Use a Fedora 44 aarch64 build environment. The [Fedora ARM64 RPMs workflow](../.github/workflows/rpm.yml) runs for pull requests to `main` that touch package inputs, pushes to `main`, pushes of `v*` tags, and manual dispatches. Download the RPMs and `SHA256SUMS` from the `gunyahvm-fedora44-aarch64-rpm` artifact on a successful Actions run. To build on a native ARM64 host with Podman, run the following commands from the checkout.
+
+```sh
+mkdir -p dist
+podman build -t gunyahvm-rpm -f packaging/rpm/Containerfile .
+podman run --rm --userns=keep-id --security-opt label=disable \
+  -v "$PWD:/src:ro" -v "$PWD/dist:/work" gunyahvm-rpm \
+  --input-cache /work/inputs --output /work/rpm
+```
+
+The container installs the build dependencies in its image. The checkout is mounted read-only and the cache, temporary build files and final RPMs are written under `dist/`. The label option applies to the container and preserves the bind mounts' existing SELinux labels. Run the builder with `--offline` when `dist/inputs/` already holds every locked archive. `--casilda-only` builds the patched Casilda packages independently.
+
+The application RPM reuses the locked runtime and rebuilds the private LibVNCServer against Fedora's JPEG library. The builder accepts the locked LibVNCServer archive in the input cache or extracts it from the pinned source-inputs bundle. The downloader extracts the signed Windows driver ZIP from the GunyahVM v1.1.0 release inputs and verifies the SHA256 of both archives.
+
+The workflow checks dependency resolution, Casilda introspection, runtime linking and the package lifecycle in a fresh container. On a supported Fedora ARM64 device, install the two runtime RPMs together and run the system check.
+
+```sh
+sudo dnf install ./dist/rpm/gunyahvm-[0-9]*.aarch64.rpm ./dist/rpm/casilda-[0-9]*.aarch64.rpm
+gunyahvm check
+```
+
+Ship the two runtime RPMs, their entries in `SHA256SUMS`, the Casilda source RPM and the matching GunyahVM corresponding-source archive. GPU, Gunyah and desktop authorization still require validation on a supported device.
 
 ## Source inputs and rebuilds
 

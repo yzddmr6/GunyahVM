@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 yzddMr6
+FROM registry.fedoraproject.org/fedora:44
+
+COPY packaging/rpm/casilda.spec /tmp/
+RUN dnf -y install dnf5-plugins python3 rpm-build redhat-rpm-config zstd \
+        cmake ninja-build libjpeg-turbo-devel zlib-ng-compat-devel \
+    && dnf -y builddep /tmp/casilda.spec \
+    && dnf clean all
+
+ENV PYTHONDONTWRITEBYTECODE=1
+WORKDIR /src
+ENTRYPOINT ["python3", "/src/tools/build-rpms.py"]

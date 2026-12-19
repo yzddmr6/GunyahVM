@@ -8,233 +8,26 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
-import sys
 import subprocess
-import tempfile
 
-from windows_openssh import verify_openssh
-from prebuilt_inputs import prepare
-import translations
-from runtime_inputs import prepare as prepare_runtime
-from macos_public import validate as validate_public_macos
-
-REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / "src"))
-from gunyahvm import DEB_VERSION, components
+from package_payload import REPO, SOURCE_DATE_EPOCH, assemble, copy, normalize_timestamps, sha
+from gunyahvm import DEB_VERSION
 
 
-
-def sha(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def copy(source, root, target, mode=0o644):
-    destination = root / target
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, destination)
-    destination.chmod(mode)
-
-
-def stage(root, crosvm, crosvm_licenses, windows_assets, runtime_root=None):
-    crosvm_lock = json.loads((REPO / "tools/crosvm.lock.json").read_text())
-    windows_lock = json.loads((REPO / "tools/windows.lock.json").read_text())
-    if sha(crosvm) != crosvm_lock["artifacts"]["crosvm"]:
-        raise ValueError("Unverified crosvm binary")
-    for name, expected in windows_lock["artifacts"].items():
-        if sha(windows_assets / name) != expected:
-            raise ValueError("Unverified Windows asset: " + name)
-    verify_openssh(windows_assets, windows_lock["openssh"])
-    inventory = json.loads((windows_assets / "driver-files.json").read_text())
-    gpu_inventory = json.loads((windows_assets / "gpu/files.json").read_text())
-    for rel, item in {**inventory, **gpu_inventory}.items():
-        if (
-            not (windows_assets / rel)
-            .resolve()
-            .is_relative_to(windows_assets.resolve())
-            or sha(windows_assets / rel) != item["sha256"]
-        ):
-            raise ValueError("Unverified driver: " + rel)
-    # Only files define the package skeleton; empty checkout directories are not inputs.
-    root.mkdir(parents=True)
-    for source in (REPO / "packaging").rglob("*"):
-        if source.is_file():
-            copy(source, root, str(source.relative_to(REPO / "packaging")))
-    copy(crosvm, root, "usr/lib/gunyahvm/crosvm/crosvm", 0o755)
-    (root / "usr/share/gunyahvm/crosvm/empty").mkdir(parents=True)
-    shutil.copytree(REPO / "data/devices", root / "usr/share/gunyahvm/devices")
-    for source in (REPO / "src/gunyahvm").rglob("*"):
-        if (
-            source.is_file()
-            and "__pycache__" not in source.parts
-            and source.suffix != ".c"
-        ):
-            copy(
-                source,
-                root,
-                "usr/lib/gunyahvm/python/gunyahvm/"
-                + str(source.relative_to(REPO / "src/gunyahvm")),
-            )
-    copy(REPO / "bin/gunyahvm", root, "usr/bin/gunyahvm", 0o755)
-    translations.compile_all(root / "usr/share/locale")
-    for source in (REPO / "libexec").iterdir():
-        if not source.is_file():
-            continue
-        copy(source, root, "usr/libexec/gunyahvm/" + source.name, 0o755)
-    shutil.copytree(windows_assets, root / "usr/share/gunyahvm/windows")
-    docs = root / "usr/share/doc/gunyahvm"
-    docs.mkdir(parents=True)
-    shutil.copytree(crosvm_licenses, docs / "licenses")
-    # Keep the same attribution files when packaging freshly rebuilt inputs.
-    for family, destination in [
-        ("licenses", "usr/share/doc/gunyahvm/licenses"),
-        ("windows", "usr/share/gunyahvm/windows"),
-    ]:
-        annotations = REPO / "assets" / family
-        for source in annotations.rglob("*.license"):
-            copy(source, root, destination + "/" + str(source.relative_to(annotations)))
-    for name in [
-        "README.md",
-        "README.zh-CN.md",
-        "README.en.md",
-        "LICENSE",
-        "NOTICE",
-        "CHANGELOG.md",
-        "CHANGELOG.zh-CN.md",
-    ]:
-        copy(REPO / name, root, "usr/share/doc/gunyahvm/" + name)
-    shutil.copytree(REPO / "LICENSES", docs / "LICENSES")
-    shutil.copytree(REPO / "docs", docs / "guides")
-    copy(REPO / "debian/copyright", root, "usr/share/doc/gunyahvm/copyright")
-    for name in ["crosvm", "windows", "prebuilt"]:
-        copy(
-            REPO / f"tools/{name}.lock.json",
-            root,
-            f"usr/share/doc/gunyahvm/{name}-source-lock.json",
-        )
-    # Git records executable bits, not checkout umasks. Normalize installed
-    # permissions so local builds and clean CI checkouts produce the same modes.
-    root.chmod(0o755)
-    for path in root.rglob("*"):
-        path.chmod(0o755 if path.is_dir() else 0o644)
-    for path in [
-        root / "usr/bin/gunyahvm",
-        root / "usr/lib/gunyahvm/crosvm/crosvm",
-        *(root / "usr/libexec/gunyahvm").iterdir(),
-        *[p for p in [root / "usr/lib/gunyahvm/macos/kit/bin/mkapfs"] if p.exists()],
-    ]:
-        path.chmod(0o755)
-    runtime = {
-        "schema": 1,
-        "architecture": "arm64",
-        "components": {
-            "crosvm": {
-                "version": crosvm_lock["pkg_version"],
-                "build_features": crosvm_lock["features"],
-                "features": [
-                    "gunyah",
-                    "net",
-                    "vhost-net",
-                    "vnc",
-                    "simplefb",
-                    "p9",
-                    "input-modes",
-                ],
-                "files": {"binary": "/usr/lib/gunyahvm/crosvm/crosvm"},
-            },
-            "uefi": {
-                "version": windows_lock["firmware_version"],
-                "features": ["windows-ecam"],
-                "files": {"image": "/usr/share/gunyahvm/windows/firmware.fd"},
-            },
-            "windows_openssh": {
-                "version": windows_lock["openssh"]["version"],
-                "features": ["offline", "key-only"],
-                "files": {
-                    "archive": "/usr/share/gunyahvm/windows/OpenSSH-ARM64.zip",
-                    "lock": "/usr/share/gunyahvm/windows/openssh.json",
-                },
-            },
-            "windows_drivers": {
-                "version": windows_lock["drivers"]["source_commit"],
-                "features": ["test-signed"],
-                "files": {
-                    "inventory": "/usr/share/gunyahvm/windows/driver-files.json",
-                    "certificate": "/usr/share/gunyahvm/windows/DroidVM_Test.cer",
-                    "helper": "/usr/share/gunyahvm/windows/winpe-helper.exe",
-                    **{
-                        name: "/usr/share/gunyahvm/windows/" + name
-                        for name in inventory
-                    },
-                },
-            },
-            # Guest-side GPU driver for Windows; the macOS component's VMM serves it.
-            "windows_gpu": {
-                "version": windows_lock["gpu_driver"]["version"]
-                + "+turnip." + windows_lock["gpu_turnip"]["sha256"][:12]
-                + "+d3d11." + windows_lock["gpu_d3d11"]["sha256"][:12],
-                "features": ["wddm", "test-signed"],
-                "files": {
-                    "inventory": "/usr/share/gunyahvm/windows/gpu/files.json",
-                    "certificate": "/usr/share/gunyahvm/windows/gpu/DroidVM-GPU-Test.cer",
-                    **{
-                        name: "/usr/share/gunyahvm/windows/" + name
-                        for name in gpu_inventory
-                    },
-                },
-            },
-        },
-    }
-    if runtime_root:
-        incoming = components.load(
-            runtime_root / "usr/share/gunyahvm/runtime.json", runtime_root
-        )
-        if "macos" in incoming["components"]:
-            validate_public_macos(runtime_root, incoming["components"]["macos"],
-                                  json.loads((REPO / "tools/macos.lock.json").read_text()))
-        for name, component in incoming["components"].items():
-            for role, installed in component["files"].items():
-                source = runtime_root / installed.lstrip("/")
-                copy(
-                    source,
-                    root,
-                    installed.lstrip("/"),
-                    0o755 if role in ("binary", "render_server") else 0o644,
-                )
-            runtime["components"][name] = component
-        kit = runtime_root / "usr/lib/gunyahvm/macos/kit"
-        if kit.is_dir():
-            # The boot kit is one validated tree (kit.json pins every file).
-            for source in sorted(kit.rglob("*")):
-                if source.is_file():
-                    relative = str(source.relative_to(runtime_root))
-                    copy(source, root, relative,
-                         0o755 if relative.endswith("/bin/mkapfs") else 0o644)
-        # Runtime builders supply their own notices alongside their payloads.
-        notices = runtime_root / "usr/share/doc/gunyahvm-runtime"
-        if not notices.is_dir():
-            raise ValueError(
-                "runtime root requires usr/share/doc/gunyahvm-runtime provenance/licenses"
-            )
-        shutil.copytree(notices, root / "usr/share/doc/gunyahvm-runtime")
-    components.validate(runtime, root)
-    (root / "usr/share/gunyahvm/runtime.json").write_text(
-        json.dumps(runtime, indent=2) + "\n"
-    )
+def add_debian_metadata(root):
     control = root / "DEBIAN"
     control.mkdir()
     paragraphs = (REPO / "debian/control").read_text().strip().split("\n\n")
     binary = paragraphs[1]
     size = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
-    (control / "control").write_text(
-        binary.replace(
-            "Architecture: arm64",
-            f"Version: {DEB_VERSION}\nArchitecture: arm64\nMaintainer: yzddMr6 <yzddmr6@gmail.com>\nHomepage: https://github.com/yzddmr6/GunyahVM\nInstalled-Size: "
-            + str((size + 1023) // 1024),
-        )
-        + "\n"
-    )
+    fields = binary.replace(
+        "Architecture: arm64",
+        f"Version: {DEB_VERSION}\nArchitecture: arm64\n"
+        "Maintainer: yzddMr6 <yzddmr6@gmail.com>\n"
+        "Homepage: https://github.com/yzddmr6/GunyahVM",
+    ).splitlines()
+    fields.insert(2, f"Installed-Size: {(size + 1023) // 1024}")
+    (control / "control").write_text("\n".join(fields) + "\n")
     for name in ["postinst", "prerm", "postrm"]:
         copy(REPO / "debian" / name, root, "DEBIAN/" + name, 0o755)
     copy(REPO / "debian/preinst", root, "DEBIAN/preinst", 0o755)
@@ -259,40 +52,6 @@ def stage(root, crosvm, crosvm_licenses, windows_assets, runtime_root=None):
             for p in files
         )
     )
-    return files
-
-
-def finalize(root):
-    files = [
-        p
-        for p in sorted(root.rglob("*"))
-        if p.is_file() and "DEBIAN" not in p.relative_to(root).parts
-    ]
-    control = root / "DEBIAN/control"
-    lines = [
-        line
-        for line in control.read_text().splitlines()
-        if not line.startswith("Installed-Size:")
-    ]
-    lines.insert(
-        2,
-        "Installed-Size: " + str((sum(p.stat().st_size for p in files) + 1023) // 1024),
-    )
-    control.write_text("\n".join(lines) + "\n")
-    (root / "DEBIAN/md5sums").write_text(
-        "".join(
-            hashlib.md5(p.read_bytes()).hexdigest()
-            + "  "
-            + str(p.relative_to(root))
-            + "\n"
-            for p in files
-        )
-    )
-    # dpkg-deb clamps newer timestamps but otherwise preserves copytree metadata.
-    # Normalize older source/notice timestamps as well for archive/worktree parity.
-    epoch = int(os.environ["SOURCE_DATE_EPOCH"])
-    for path in [root, *root.rglob("*")]:
-        os.utime(path, (epoch, epoch), follow_symlinks=False)
 
 
 def main():
@@ -314,53 +73,18 @@ def main():
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     root = out / "stage"
-    os.environ["SOURCE_DATE_EPOCH"] = "1794009600"
-    with tempfile.TemporaryDirectory(prefix=".package-", dir=out) as tmp:
-        tmp = Path(tmp)
-        if args.crosvm_build:
-            if not args.windows_build:
-                parser.error("source builds require --windows-build")
-            crosvm = args.crosvm_build / "crosvm"
-            windows = args.windows_build / "assets"
-            licenses = tmp / "licenses"
-            for directory, label in [
-                (args.crosvm_build / "src", "crosvm"),
-                (args.crosvm_build / "src/third_party/minijail", "minijail"),
-            ]:
-                copy(directory / "LICENSE", licenses, label + "/LICENSE")
-            for name in ["LICENSE.GPL-2.0", "ADDITIONAL-PERMISSIONS", "CREDITS"]:
-                copy(args.crosvm_build / "src" / name, licenses, "crosvm/" + name)
-            for crate in sorted(
-                (args.crosvm_build / "cargo-home/registry/src").glob("*/*")
-            ):
-                for file in crate.rglob("*"):
-                    if file.is_file() and file.name.upper().startswith(
-                        ("LICENSE", "LICENCE", "COPYING", "NOTICE")
-                    ):
-                        copy(
-                            file,
-                            licenses,
-                            crate.name + "/" + str(file.relative_to(crate)),
-                        )
-        else:
-            assets = prepare(args.input_cache, tmp / "assets", args.offline)
-            crosvm, licenses, windows = (
-                assets / "crosvm",
-                assets / "licenses",
-                assets / "windows",
-            )
-        runtime_root = args.runtime_root or prepare_runtime(
-            args.input_cache, tmp / "runtime", args.offline
-        )
-        if not args.crosvm_build:
-            crosvm = runtime_root / "usr/lib/gunyahvm/crosvm/crosvm"
-        stage(root, crosvm, licenses, windows, runtime_root)
+    os.environ["SOURCE_DATE_EPOCH"] = str(SOURCE_DATE_EPOCH)
+    assemble(
+        root, args.input_cache, args.offline, args.runtime_root,
+        args.crosvm_build, args.windows_build,
+    )
     # One package: application, runtime, guest payloads and the macOS boot kit.
     roots = {"gunyahvm": root}
     sums = []
     manifests = {}
     for package, tree in roots.items():
-        finalize(tree)
+        add_debian_metadata(tree)
+        normalize_timestamps(tree)
         deb = out / f"{package}_{DEB_VERSION}_arm64.deb"
         subprocess.run(
             [

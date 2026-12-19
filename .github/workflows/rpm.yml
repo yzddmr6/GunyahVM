@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 yzddMr6
+name: Fedora ARM64 RPMs
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/rpm.yml
+      - '*.md'
+      - LICENSE
+      - LICENSES/**
+      - NOTICE
+      - assets/**
+      - bin/**
+      - data/**
+      - debian/copyright
+      - docs/**
+      - libexec/**
+      - packaging/**
+      - po/**
+      - src/**
+      - third_party/**
+      - tools/**
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      casilda_only:
+        description: Build and check only Casilda
+        type: boolean
+        default: false
+permissions:
+  contents: read
+
+jobs:
+  build-and-check:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build in Fedora 44
+        env:
+          CASILDA_ONLY: ${{ inputs.casilda_only }}
+        run: |
+          mkdir -p dist
+          docker build -t gunyahvm-rpm -f packaging/rpm/Containerfile .
+          args=(--input-cache /work/inputs --output /work/rpm)
+          if [ "$CASILDA_ONLY" = true ]; then args+=(--casilda-only); fi
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$PWD:/src:ro" -v "$PWD/dist:/work" gunyahvm-rpm "${args[@]}"
+      - name: Check installation in a clean Fedora 44 container
+        env:
+          CASILDA_ONLY: ${{ inputs.casilda_only }}
+        run: |
+          docker run --rm -e CASILDA_ONLY -v "$PWD/dist/rpm:/rpms:ro" registry.fedoraproject.org/fedora:44 bash -euc '
+            cd /rpms
+            sha256sum -c SHA256SUMS
+            shopt -s nullglob
+            casilda=(./casilda-[0-9]*.aarch64.rpm)
+            app=(./gunyahvm-[0-9]*.aarch64.rpm)
+            test "${#casilda[@]}" -eq 1
+            if [ "$CASILDA_ONLY" = true ]; then
+              dnf -y install python3-gobject "${casilda[@]}"
+            else
+              test "${#app[@]}" -eq 1
+              dnf -y install "${casilda[@]}" "${app[@]}"
+            fi
+            python3 -c "import gi; gi.require_version(\"Casilda\", \"1.0\"); from gi.repository import Casilda; assert Casilda.Compositor"
+            if [ "$CASILDA_ONLY" != true ]; then
+              getent group gunyah
+              gunyahvm about
+              for elf in /usr/lib/gunyahvm/crosvm/crosvm /usr/lib/gunyahvm/renderer/{libvirglrenderer.so.1,virgl_render_server}; do
+                report=$(ldd -r "$elf" 2>&1)
+                printf "%s\n" "$report"
+                if grep -qE "not found|undefined symbol" <<< "$report"; then exit 1; fi
+              done
+              mkdir -p /root/.local/share/gunyahvm/vms
+              touch /root/.local/share/gunyahvm/vms/keep
+              dnf -y reinstall "${app[@]}"
+              dnf -y remove gunyahvm
+              test -f /root/.local/share/gunyahvm/vms/keep
+            fi
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gunyahvm-fedora44-aarch64-rpm
+          path: |
+            dist/rpm/*.rpm
+            dist/rpm/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
